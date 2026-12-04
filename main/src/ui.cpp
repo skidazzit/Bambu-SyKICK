@@ -1086,6 +1086,9 @@ std::string preview_note_text(const PrinterSnapshot& snapshot) {
   if (snapshot.preview_blob && !snapshot.preview_blob->empty()) {
     return {};  // note hidden when cover is loaded — title takes over
   }
+  if (snapshot.preview_page_available && !snapshot.preview_hint.empty()) {
+    return snapshot.preview_hint;
+  }
   if (!snapshot.preview_url.empty()) {
     return "Loading cloud cover";
   }
@@ -1129,6 +1132,7 @@ std::string preview_subnote_text(const PrinterSnapshot& snapshot) {
   if (!snapshot.job_name.empty()) {
     return snapshot.job_name;
   }
+  if (snapshot.preview_page_available) return {};
   if (!snapshot.cloud_detail.empty()) {
     return snapshot.cloud_detail;
   }

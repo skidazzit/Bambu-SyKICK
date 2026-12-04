@@ -384,6 +384,24 @@ esp_err_t ConfigStore::save_camera_snapshot_url(const std::string& url) const {
   return save_string("cam_snap_url", url);
 }
 
+HomeAssistantCoverConfig ConfigStore::load_ha_cover_config() const {
+  HomeAssistantCoverConfig config;
+  config.enabled = load_string("ha_cover_on") == "1";
+  config.server = load_string("ha_server");
+  config.entity = load_string("ha_cover_ent");
+  config.token = load_string("ha_cover_tok");
+  return config;
+}
+
+esp_err_t ConfigStore::save_ha_cover_config(const HomeAssistantCoverConfig& config) const {
+  ESP_RETURN_ON_ERROR(save_string("ha_cover_on", "0"), kTag, "save HA cover flag failed");
+  ESP_RETURN_ON_ERROR(save_string("ha_cover_tok", ""), kTag, "clear HA token failed");
+  ESP_RETURN_ON_ERROR(save_string("ha_server", config.server), kTag, "save HA server failed");
+  ESP_RETURN_ON_ERROR(save_string("ha_cover_ent", config.entity), kTag, "save HA entity failed");
+  ESP_RETURN_ON_ERROR(save_string("ha_cover_tok", config.token), kTag, "save HA token failed");
+  return save_string("ha_cover_on", config.enabled ? "1" : "0");
+}
+
 esp_err_t ConfigStore::save_arc_color_scheme(const ArcColorScheme& colors) const {
   ESP_RETURN_ON_ERROR(save_string("arc_print", color_to_html_hex(colors.printing)), kTag,
                       "save printing color failed");

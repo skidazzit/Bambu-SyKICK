@@ -1310,6 +1310,7 @@ esp_err_t SetupPortal::handle_root(httpd_req_t* request) {
   const BambuCloudCredentials cloud = portal->config_store_.load_cloud_credentials();
   const SourceMode source_mode = portal->config_store_.load_source_mode();
   const std::string camera_snapshot_url = portal->config_store_.load_camera_snapshot_url();
+  const HomeAssistantCoverConfig ha_cover = portal->config_store_.load_ha_cover_config();
   const DisplayRotation display_rotation = portal->config_store_.load_display_rotation();
   const bool portal_lock_enabled = portal->config_store_.load_portal_lock_enabled();
   const bool filament_wake = portal->config_store_.load_filament_wake_enabled();
@@ -2154,6 +2155,21 @@ esp_err_t SetupPortal::handle_root(httpd_req_t* request) {
     }
 
     begin_settings_panel(
+        "Home Assistant",
+        "Optional local print cover art. No Bambu Cloud login is needed.",
+        ha_cover.ready() ? "Configured" : "Disabled", "info", false);
+    html += "<div class=\"field\"><label for=\"ha_cover_on\">Cover art</label><select id=\"ha_cover_on\">";
+    html += ha_cover.enabled ? "<option value=\"false\">Disabled</option><option value=\"true\" selected>Enabled</option>" : "<option value=\"false\" selected>Disabled</option><option value=\"true\">Enabled</option>";
+    html += "</select></div><div class=\"field\"><label for=\"ha_server\">Home Assistant server</label><input id=\"ha_server\" type=\"url\" maxlength=\"200\" placeholder=\"http://homeassistant.local:8123\" value=\"";
+    html += json_escape(ha_cover.server);
+    html += "\" /></div><div class=\"field\"><label for=\"ha_cover_entity\">Cover image entity</label><input id=\"ha_cover_entity\" maxlength=\"120\" placeholder=\"image.bambu_cover_image\" value=\"";
+    html += json_escape(ha_cover.entity);
+    html += "\" /></div><div class=\"field\"><label for=\"ha_cover_token\">Long-lived access token</label><input id=\"ha_cover_token\" type=\"password\" autocomplete=\"new-password\" maxlength=\"1024\" value=\"\" placeholder=\"";
+    html += ha_cover.token.empty() ? "Enter Home Assistant token" : "Leave blank to keep saved token";
+    html += "\" /></div><div class=\"micro\">Use a dedicated non-admin Home Assistant account. HTTPS protects the token in transit; HTTP is unencrypted. Disable to remove the page and clear the token. Save and Restart to apply.</div>";
+    end_settings_panel();
+
+    begin_settings_panel(
         "Camera Snapshots",
         "Show a fresh JPEG every 3 seconds while printing.",
         camera_snapshot_url.empty() ? "Not set" : "Ready", "info",
@@ -2781,6 +2797,10 @@ esp_err_t SetupPortal::handle_root(httpd_req_t* request) {
           "filament_anim:(document.getElementById('filament_anim')?valueOf('filament_anim')==='true':savedConfig.filament_anim!==false),"
           "source_mode:(document.getElementById('source_mode')?valueOf('source_mode'):savedConfig.source_mode)||'hybrid',"
           "camera_snapshot_url:(document.getElementById('camera_snapshot_url')?trimmedValue('camera_snapshot_url'):savedConfig.camera_snapshot_url||''),"
+          "ha_cover_on:document.getElementById('ha_cover_on')?valueOf('ha_cover_on')==='true':undefined,"
+          "ha_server:document.getElementById('ha_server')?trimmedValue('ha_server'):undefined,"
+          "ha_cover_entity:document.getElementById('ha_cover_entity')?trimmedValue('ha_cover_entity'):undefined,"
+          "ha_cover_token:document.getElementById('ha_cover_token')?trimmedValue('ha_cover_token'):undefined,"
           "printer_host:(document.getElementById('printer_host')?trimmedValue('printer_host'):savedConfig.printer_host),"
           "printer_serial:(document.getElementById('printer_serial')?trimmedValue('printer_serial'):savedConfig.printer_serial),"
           "printer_access_code:(document.getElementById('printer_access_code')?trimmedValue('printer_access_code'):'' ),"
@@ -3547,6 +3567,20 @@ esp_err_t SetupPortal::handle_config_post(httpd_req_t* request) {
   }, stored_cloud);
   const SourceMode source_mode = parse_source_mode_field(root);
   const std::string camera_snapshot_url = trim_copy(read_string_field(root, "camera_snapshot_url"));
+  const HomeAssistantCoverConfig stored_ha_cover = portal->config_store_.load_ha_cover_config();
+  HomeAssistantCoverConfig ha_cover = stored_ha_cover;
+  const bool ha_submitted = cJSON_HasObjectItem(root, "ha_cover_on");
+  if (ha_submitted) {
+    ha_cover.enabled = read_bool_field(root, "ha_cover_on", false);
+    ha_cover.server = trim_copy(read_string_field(root, "ha_server"));
+    while (!ha_cover.server.empty() && ha_cover.server.back() == '/') ha_cover.server.pop_back();
+    ha_cover.entity = trim_copy(read_string_field(root, "ha_cover_entity"));
+    ha_cover.token = trim_copy(read_string_field(root, "ha_cover_token"));
+    if (ha_cover.enabled && ha_cover.token.empty() && ha_cover.server == stored_ha_cover.server) {
+      ha_cover.token = stored_ha_cover.token;
+    }
+    if (!ha_cover.enabled) ha_cover.token.clear();
+  }
   const DisplayRotation display_rotation = parse_display_rotation_field(root);
   const bool portal_lock_enabled =
       read_bool_field(root, "portal_lock_enabled", stored_portal_lock_enabled);
@@ -3598,6 +3632,26 @@ esp_err_t SetupPortal::handle_config_post(httpd_req_t* request) {
   if (!colors_valid) {
     return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "invalid arc color value");
   }
+  if (ha_submitted) {
+    const auto valid_chars = [](const std::string& s, const std::string& allowed) {
+      return s.find_first_not_of(allowed) == std::string::npos;
+    };
+    const size_t scheme_len = ha_cover.server.rfind("https://", 0) == 0 ? 8U :
+                              ha_cover.server.rfind("http://", 0) == 0 ? 7U : 0U;
+    const bool server_valid = ha_cover.server.empty() ||
+        (scheme_len != 0 && ha_cover.server.size() > scheme_len && ha_cover.server.size() <= 200 &&
+         valid_chars(ha_cover.server.substr(scheme_len),
+                     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-:[]"));
+    const bool entity_valid = ha_cover.entity.empty() ||
+        (ha_cover.entity.size() > 6 && ha_cover.entity.size() <= 120 &&
+         ha_cover.entity.rfind("image.", 0) == 0 &&
+         valid_chars(ha_cover.entity.substr(6), "abcdefghijklmnopqrstuvwxyz0123456789_"));
+    const bool token_valid = ha_cover.token.size() <= 1024 &&
+        valid_chars(ha_cover.token, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-");
+    if (!server_valid || !entity_valid || !token_valid || (ha_cover.enabled && !ha_cover.ready())) {
+      return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "invalid Home Assistant cover settings");
+    }
+  }
   if (!valid_camera_snapshot_url(camera_snapshot_url)) {
     return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "invalid JPEG snapshot URL");
   }
@@ -3612,7 +3666,7 @@ esp_err_t SetupPortal::handle_config_post(httpd_req_t* request) {
   if (!local_ready && local_requires_complete_fields) {
     return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "local printer fields incomplete");
   }
-  if (!cloud_ready && cloud_any) {
+  if (source_mode != SourceMode::kLocalOnly && !cloud_ready && cloud_any) {
     return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "cloud account fields incomplete");
   }
   if (!wifi.is_configured() && !local_ready && !cloud_ready) {
@@ -3639,6 +3693,10 @@ esp_err_t SetupPortal::handle_config_post(httpd_req_t* request) {
                       "save source mode failed");
   ESP_RETURN_ON_ERROR(portal->config_store_.save_camera_snapshot_url(camera_snapshot_url), kTag,
                       "save JPEG snapshot URL failed");
+  if (ha_submitted) {
+    ESP_RETURN_ON_ERROR(portal->config_store_.save_ha_cover_config(ha_cover), kTag,
+                        "save Home Assistant cover settings failed");
+  }
   ESP_RETURN_ON_ERROR(portal->config_store_.save_display_rotation(display_rotation), kTag,
                       "save display rotation failed");
   ESP_RETURN_ON_ERROR(portal->config_store_.save_portal_lock_enabled(portal_lock_enabled), kTag,

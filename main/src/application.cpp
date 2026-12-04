@@ -1,6 +1,11 @@
 #include "printsphere/application.hpp"
 
 #include <cstring>
+#include <mutex>
+#include <memory>
+#include "esp_http_client.h"
+#include "esp_crt_bundle.h"
+#include "cJSON.h"
 #include <vector>
 
 #include "driver/gpio.h"
@@ -39,6 +44,143 @@ constexpr uint64_t kChamberLightOverrideMs = 6000;
 // lifecycle in their next status report (sub-second). 5 s is a safety net so
 // the button doesn't lock forever if the command is silently dropped.
 constexpr uint64_t kPrintCommandOverrideMs = 5000;
+
+// Independent HA image worker. No HTTP work on the main UI/MQTT loop.
+// One configured image entity; no Bambu credentials or rotating picture URLs.
+class HaCoverWorker {
+ public:
+  void start(HomeAssistantCoverConfig config) {
+    config_ = std::move(config);
+    if (config_.ready() &&
+        xTaskCreate(&HaCoverWorker::entry, "ha_cover", 8192, this, 2, &task_) != pdPASS) {
+      task_ = nullptr;
+      detail_ = "Cover task unavailable";
+    }
+  }
+  bool enabled() const { return config_.ready(); }
+  void update(bool network, bool page, bool new_job) {
+    network_ = network;
+    if (new_job || (page && !page_.exchange(page))) {
+      requested_ = true;
+      if (task_) xTaskNotifyGive(task_);
+    } else {
+      page_ = page;
+    }
+  }
+  void apply(PrinterSnapshot& snapshot) {
+    snapshot.preview_page_available = enabled();
+    snapshot.preview_url.clear();
+    snapshot.preview_title.clear();
+    snapshot.preview_source = FieldSource::kNone;
+    std::lock_guard<std::mutex> lock(mutex_);
+    snapshot.preview_blob = blob_;
+    snapshot.preview_hint = detail_;
+  }
+ private:
+  static constexpr size_t kImageLimit = 512U * 1024U;
+  struct Body {
+    std::vector<uint8_t> bytes;
+    size_t limit;
+    bool overflow = false;
+  };
+  static esp_err_t on_http(esp_http_client_event_t* event) {
+    if (event->event_id == HTTP_EVENT_ON_DATA && event->data_len > 0) {
+      auto* body = static_cast<Body*>(event->user_data);
+      const auto count = static_cast<size_t>(event->data_len);
+      if (count > body->limit - body->bytes.size()) {
+        body->overflow = true;
+        return ESP_FAIL;
+      }
+      if (!body->overflow) {
+        const auto* data = static_cast<const uint8_t*>(event->data);
+        body->bytes.insert(body->bytes.end(), data, data + count);
+      }
+    }
+    return ESP_OK;
+  }
+  bool get(const std::string& path, Body& body) {
+    const std::string url = config_.server + path;
+    const std::string auth = "Bearer " + config_.token;
+    esp_http_client_config_t cfg{};
+    cfg.url = url.c_str();
+    cfg.method = HTTP_METHOD_GET;
+    cfg.timeout_ms = 5000;
+    cfg.disable_auto_redirect = true;
+    cfg.crt_bundle_attach = esp_crt_bundle_attach;
+    cfg.event_handler = &HaCoverWorker::on_http;
+    cfg.user_data = &body;
+    cfg.buffer_size = 4096;
+    auto client = esp_http_client_init(&cfg);
+    if (!client) { status("HA connection unavailable"); return false; }
+    esp_http_client_set_header(client, "Authorization", auth.c_str());
+    esp_http_client_set_header(client, "Accept-Encoding", "identity");
+    const auto result = esp_http_client_perform(client);
+    const int code = esp_http_client_get_status_code(client);
+    const bool complete = esp_http_client_is_complete_data_received(client);
+    esp_http_client_cleanup(client);
+    if (body.overflow) { status("HA cover too large"); return false; }
+    if (result != ESP_OK || !complete || code != 200) {
+      status(code > 0 && code != 200 ? "HA HTTP " + std::to_string(code) : "HA connection failed");
+      ESP_LOGW(kTag, "HA cover request failed: HTTP %d", code);
+      return false;
+    }
+    return true;
+  }
+  void status(const std::string& value) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    detail_ = value;
+  }
+  void refresh() {
+    Body state{{}, 16384};
+    if (!get("/api/states/" + config_.entity, state)) return;
+    state.bytes.push_back(0);
+    cJSON* root = cJSON_Parse(reinterpret_cast<const char*>(state.bytes.data()));
+    if (!root) { status("Invalid HA state"); return; }
+    const cJSON* item = cJSON_GetObjectItemCaseSensitive(root, "state");
+    std::string version = cJSON_IsString(item) ? item->valuestring : "";
+    cJSON_Delete(root);
+    if (version.empty() || version == "unknown" || version == "unavailable") {
+      status("HA cover not available"); return;
+    }
+    if (version == version_) return;
+    Body image{{}, kImageLimit};
+    if (!get("/api/image_proxy/" + config_.entity, image)) return;
+    const uint8_t sig[] = {137,80,78,71,13,10,26,10};
+    if (image.bytes.size() < 24 || std::memcmp(image.bytes.data(), sig, sizeof(sig)) != 0) {
+      status("HA cover needs PNG"); return;
+    }
+    auto dimension = [&](size_t i) {
+      return (uint32_t(image.bytes[i]) << 24) | (uint32_t(image.bytes[i+1]) << 16) |
+             (uint32_t(image.bytes[i+2]) << 8) | uint32_t(image.bytes[i+3]);
+    };
+    const auto width = dimension(16), height = dimension(20);
+    if (!width || !height || width > 1024 || height > 1024 || uint64_t(width) * height > 512U * 1024U) {
+      status("HA cover dimensions too large"); return;
+    }
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      blob_ = std::make_shared<std::vector<uint8_t>>(std::move(image.bytes));
+      detail_ = "Home Assistant cover ready";
+    }
+    version_ = std::move(version);
+    ESP_LOGI(kTag, "HA cover cached (%u x %u)", static_cast<unsigned>(width), static_cast<unsigned>(height));
+  }
+  static void entry(void* arg) {
+    auto* self = static_cast<HaCoverWorker*>(arg);
+    for (;;) {
+      if (self->network_ && (self->requested_.exchange(false) || self->page_)) self->refresh();
+      ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(15000));
+    }
+  }
+  HomeAssistantCoverConfig config_;
+  TaskHandle_t task_ = nullptr;
+  std::atomic<bool> network_{false}, page_{false}, requested_{true};
+  std::mutex mutex_;
+  std::shared_ptr<std::vector<uint8_t>> blob_;
+  std::string detail_ = "Waiting for Home Assistant";
+  std::string version_;
+};
+HaCoverWorker ha_cover_worker;
 
 esp_err_t configure_power_management() {
 #if CONFIG_PM_ENABLE
@@ -340,6 +482,7 @@ void Application::run() {
   camera_client_.configure(printer_connection);
   camera_client_.set_snapshot_url(config_store_.load_camera_snapshot_url());
   ESP_ERROR_CHECK(camera_client_.start());
+  ha_cover_worker.start(config_store_.load_ha_cover_config());
 
   ESP_LOGI(kTag, "Bootstrap complete");
 
@@ -572,7 +715,7 @@ void Application::run() {
           merged.non_error_stop && tick_deadline_active(stop_banner_until_tick_, now_tick);
       // Hide the cloud cover page in every connection mode. The pager's
       // existing availability logic skips the hidden page and releases its image.
-      merged.preview_page_available = false;
+      merged.preview_page_available = ha_cover_worker.enabled();
       merged.camera_page_available =
           route_allows_local_jpeg_camera(source_mode_, current_local_snapshot,
                                          current_cloud_snapshot,
@@ -737,6 +880,10 @@ void Application::run() {
                                 portal_access.request_authorized, portal_access.session_active,
                                 portal_access.pin_active, portal_access.pin_code,
                                 portal_access.pin_remaining_s, portal_access.session_remaining_s);
+    const bool ha_new_job = snapshot.print_active && !last_local_print_live_ && !last_cloud_print_live_;
+    ha_cover_worker.update(wifi_connected && !camera_page_active && !page_transition_active,
+                           ui_.is_page2_active(), ha_new_job);
+    ha_cover_worker.apply(snapshot);
     ui_.apply_snapshot(snapshot);
     // Audio-notification edge detection. Runs strictly off the merged
     // PrinterSnapshot so it sees the same view that the UI does - no double
