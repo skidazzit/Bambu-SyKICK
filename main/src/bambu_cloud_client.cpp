@@ -3673,20 +3673,19 @@ void BambuCloudClient::task_loop() {
 
 bool BambuCloudClient::login() {
   const AuthMode mode = auth_mode();
-  if (mode == AuthMode::kEmailCode) {
-    const std::string code = pending_verification_code();
+  if (mode == AuthMode::kEmailCode || mode == AuthMode::kTfaCode) {
+    // Consume each submitted code once. Never replay a rejected or already
+    // consumed one-time code on the background login retry timer.
+    std::string code;
+    {
+      std::lock_guard<std::mutex> lock(auth_mutex_);
+      code.swap(pending_verification_code_);
+    }
     if (code.empty()) {
       return false;
     }
-    return authenticate_with_email_code(code);
-  }
-
-  if (mode == AuthMode::kTfaCode) {
-    const std::string code = pending_verification_code();
-    if (code.empty()) {
-      return false;
-    }
-    return authenticate_with_tfa_code(code);
+    return mode == AuthMode::kEmailCode ? authenticate_with_email_code(code)
+                                       : authenticate_with_tfa_code(code);
   }
 
   return authenticate_with_password();
@@ -3891,6 +3890,14 @@ bool BambuCloudClient::authenticate_with_tfa_code(const std::string& code) {
     tfa_key = tfa_key_;
   }
 
+  if (tfa_key.empty()) {
+    cJSON_Delete(body);
+    apply_cloud_session_state(true, false, true, true,
+                              "Bambu Cloud 2FA challenge missing; restart cloud login",
+                              false, true);
+    return false;
+  }
+
   cJSON_AddStringToObject(body, "tfaKey", tfa_key.c_str());
   cJSON_AddStringToObject(body, "tfaCode", code.c_str());
 
@@ -3987,7 +3994,9 @@ bool BambuCloudClient::authenticate_with_tfa_code(const std::string& code) {
   if (status_code < 200 || status_code >= 300) {
     ESP_LOGW(kTag, "Bambu Cloud 2FA rejected: status=%d", status_code);
     apply_cloud_session_state(true, false, true, true,
-                              "Bambu Cloud 2FA code rejected", false, true);
+                              "Bambu Cloud 2FA request rejected (HTTP " +
+                                  std::to_string(status_code) +
+                                  "); use a fresh code or restart cloud login", false, true);
     return false;
   }
 
