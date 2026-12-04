@@ -2474,8 +2474,11 @@ void BambuCloudClient::handle_mqtt_event(esp_mqtt_event_handle_t event) {
           error != nullptr && error->error_type == MQTT_ERROR_TYPE_CONNECTION_REFUSED) {
         const esp_mqtt_connect_return_code_t code = error->connect_return_code;
         mqtt_auth_connect_return_code_ = static_cast<int>(code);
+        // An MQTT broker refusal does not prove that the REST login token is
+        // invalid. Keep the cloud session so a successful one-time-code login
+        // does not trigger another code challenge after a broker rejection.
         mqtt_auth_retry_not_before_us_ =
-            credentials_.can_password_login() ? esp_timer_get_time() + kCloudAuthRetryBackoffUs : 0;
+            esp_timer_get_time() + kCloudAuthRetryBackoffUs;
         mqtt_auth_recovery_requested_ = true;
         ESP_LOGW(kTag, "Cloud MQTT refused by broker: %s", connect_return_code_name(code));
         log_cloud_mqtt_auth_context(credentials_, mqtt_username_, requested_serial_, resolved_serial_,
@@ -3427,27 +3430,20 @@ void BambuCloudClient::task_loop() {
       mqtt_subscription_acknowledged_ = false;
       const auto code = static_cast<esp_mqtt_connect_return_code_t>(
           mqtt_auth_connect_return_code_.load());
-      access_token_.clear();
-      token_expiry_us_ = 0;
-      mqtt_username_.clear();
-
-      if (credentials_.can_password_login()) {
-        const std::string detail =
-            code == MQTT_CONNECTION_REFUSE_BAD_USERNAME
-                ? "Bambu Cloud MQTT username rejected; retrying login in " +
-                      std::to_string(kCloudAuthRetryBackoffSeconds) + " s"
-                : "Bambu Cloud auth rejected; retrying login in " +
-                      std::to_string(kCloudAuthRetryBackoffSeconds) + " s";
-        apply_cloud_session_state(true, false, false, false, detail, false, true);
-      } else {
-        clear_persisted_access_token();
-        apply_cloud_session_state(
-            true, false, false, false,
-            code == MQTT_CONNECTION_REFUSE_BAD_USERNAME
-                ? "Bambu Cloud MQTT username rejected; please re-login in setup portal"
-                : "Bambu Cloud auth rejected; please re-login in setup portal",
-            false, true);
-      }
+      // Preserve the authenticated REST session and persisted access token.
+      // Broker errors can be caused by the MQTT identity, printer binding,
+      // serial, broker availability, or permissions. Only an explicit REST
+      // 401/403 response should invalidate a verified cloud login.
+      const std::string detail =
+          code == MQTT_CONNECTION_REFUSE_BAD_USERNAME
+              ? "Bambu Cloud MQTT username rejected; retrying connection in " +
+                    std::to_string(kCloudAuthRetryBackoffSeconds) + " s"
+              : code == MQTT_CONNECTION_REFUSE_NOT_AUTHORIZED
+                    ? "Bambu Cloud MQTT authorization refused; check printer binding or serial; retrying in " +
+                          std::to_string(kCloudAuthRetryBackoffSeconds) + " s"
+                    : "Bambu Cloud MQTT broker refused connection; retrying in " +
+                          std::to_string(kCloudAuthRetryBackoffSeconds) + " s";
+      apply_cloud_session_state(true, false, false, false, detail, true, true);
 
       ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
       continue;
