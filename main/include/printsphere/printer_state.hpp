@@ -172,7 +172,8 @@ struct PrinterSnapshot {
   bool print_active = false;
   bool warn_hms = false;
   bool cloud_configured = false;
-  bool cloud_connected = false;
+  bool cloud_connected = false;  // live MQTT transport
+  bool cloud_session_connected = false;  // authenticated cloud REST session
   uint64_t cloud_last_update_ms = 0;
   PrinterModel cloud_model = PrinterModel::kUnknown;
   SourceCapabilities cloud_capabilities{};
