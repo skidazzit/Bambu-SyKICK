@@ -1095,7 +1095,11 @@ std::string preview_note_text(const PrinterSnapshot& snapshot) {
   if (!snapshot.wifi_connected) {
     return "Printer offline";
   }
-  if (!snapshot.cloud_detail.empty() && !snapshot.cloud_connected) {
+  // The cover is fetched through HTTPS, not live MQTT. Hybrid mode can
+  // intentionally disable cloud MQTT while the authenticated REST session
+  // stays available. Do not replace a completed print with a connecting note.
+  if (snapshot.cloud_configured && !snapshot.cloud_session_connected &&
+      snapshot.lifecycle != PrintLifecycleState::kFinished) {
     return "Connecting to cloud";
   }
 
