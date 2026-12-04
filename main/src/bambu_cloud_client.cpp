@@ -2640,7 +2640,13 @@ bool BambuCloudClient::ensure_cloud_mqtt_identity() {
       ESP_LOGW(kTag, "Cloud MQTT identity lookup via preference API failed");
       return false;
     }
-    if (status_code == 401 || status_code == 403) {
+    if (status_code == 403) {
+      // Access forbidden is not proof of an expired token.
+      ESP_LOGW(kTag, "Bambu Cloud identity API returned HTTP 403; retaining session");
+      return false;
+    }
+    if (status_code == 401) {
+      ESP_LOGW(kTag, "Bambu Cloud identity API rejected token (HTTP 401)");
       clear_persisted_access_token();
       access_token_.clear();
       token_expiry_us_ = 0;
@@ -4018,12 +4024,17 @@ bool BambuCloudClient::authenticate_with_tfa_code(const std::string& code) {
 
   const int status_code = esp_http_client_get_status_code(client);
 
-  // Drain the response body (we don't need it, but must read it to completion)
+  // Prefer the explicit API access token over a website session cookie.
+  // Keep the response bounded and never log it (it may contain secrets).
+  std::string tfa_response;
   char drain_buf[256];
   while (true) {
     const int n = esp_http_client_read(client, drain_buf, sizeof(drain_buf));
     if (n <= 0) {
       break;
+    }
+    if (tfa_response.size() + static_cast<size_t>(n) <= 16384U) {
+      tfa_response.append(drain_buf, static_cast<size_t>(n));
     }
   }
 
@@ -4039,17 +4050,32 @@ bool BambuCloudClient::authenticate_with_tfa_code(const std::string& code) {
     return false;
   }
 
-  if (cookie_ctx.token.empty()) {
-    ESP_LOGW(kTag, "Bambu Cloud 2FA succeeded but no token cookie received");
+  std::string api_token;
+  if (cJSON* root = cJSON_Parse(tfa_response.c_str()); root != nullptr) {
+    const cJSON* data = child_object(root, "data");
+    api_token = json_string(root, "accessToken", json_string(data, "accessToken", {}));
+    if (api_token.empty()) {
+      api_token = json_string(root, "token", json_string(data, "token", {}));
+    }
+    cJSON_Delete(root);
+  }
+  const bool token_from_json = !api_token.empty();
+  if (api_token.empty()) {
+    api_token = cookie_ctx.token;
+  }
+  if (api_token.empty()) {
+    ESP_LOGW(kTag, "Bambu Cloud 2FA succeeded but no access token received");
     apply_cloud_session_state(true, false, true, true,
                               "Bambu Cloud 2FA succeeded but no token received", false, true);
     return false;
   }
 
-  ESP_LOGI(kTag, "Bambu Cloud 2FA login successful (token from cookie)");
-  access_token_ = cookie_ctx.token;
-  token_expiry_us_ =
-      esp_timer_get_time() + static_cast<int64_t>(3600 - 60) * 1000000LL;
+  ESP_LOGI(kTag, "Bambu Cloud 2FA login successful (token source=%s)",
+           token_from_json ? "JSON" : "cookie");
+  access_token_ = std::move(api_token);
+  // The TFA response does not guarantee an expiry duration. Let the API
+  // determine validity rather than forcing a new challenge after one hour.
+  token_expiry_us_ = INT64_MAX;
   mqtt_username_.clear();
   mqtt_auth_recovery_requested_ = false;
   mqtt_auth_connect_return_code_ = static_cast<int>(MQTT_CONNECTION_ACCEPTED);
@@ -4153,7 +4179,13 @@ bool BambuCloudClient::fetch_bindings() {
                             access_token_, &status_code, &response_body)) {
     return false;
   }
-  if (status_code == 401 || status_code == 403) {
+  if (status_code == 403) {
+    // Access forbidden is not proof of an expired token.
+    ESP_LOGW(kTag, "Bambu Cloud printer binding API returned HTTP 403; retaining session");
+    return false;
+  }
+  if (status_code == 401) {
+    ESP_LOGW(kTag, "Bambu Cloud printer binding API rejected token (HTTP 401)");
     clear_persisted_access_token();
     access_token_.clear();
     token_expiry_us_ = 0;
@@ -4278,7 +4310,19 @@ bool BambuCloudClient::fetch_latest_preview(bool allow_preview_download) {
     return false;
   }
 
-  if (status_code == 401 || status_code == 403) {
+  if (status_code == 403) {
+
+    // Access forbidden is not proof of an expired token.
+
+    ESP_LOGW(kTag, "Bambu Cloud print tasks API returned HTTP 403; retaining session");
+
+    return false;
+
+  }
+
+  if (status_code == 401) {
+
+    ESP_LOGW(kTag, "Bambu Cloud print tasks API rejected token (HTTP 401)");
     clear_persisted_access_token();
     access_token_.clear();
     token_expiry_us_ = 0;
