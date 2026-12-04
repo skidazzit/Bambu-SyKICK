@@ -58,13 +58,13 @@ class HaCoverWorker {
     }
   }
   bool enabled() const { return config_.ready(); }
-  void update(bool network, bool page, bool new_job) {
-    network_ = network;
-    if (new_job || (page && !page_.exchange(page))) {
+  void update(bool network, bool page, bool printing) {
+    const bool network_changed = network_.exchange(network) != network;
+    const bool page_opened = !page_.exchange(page) && page;
+    const bool job_changed = printing_.exchange(printing) != printing;
+    if (network_changed || page_opened || job_changed) {
       requested_ = true;
-      if (task_) xTaskNotifyGive(task_);
-    } else {
-      page_ = page;
+      if (task_ && network) xTaskNotifyGive(task_);
     }
   }
   void apply(PrinterSnapshot& snapshot) {
@@ -168,13 +168,15 @@ class HaCoverWorker {
   static void entry(void* arg) {
     auto* self = static_cast<HaCoverWorker*>(arg);
     for (;;) {
-      if (self->network_ && (self->requested_.exchange(false) || self->page_)) self->refresh();
+      if (self->network_ && (self->requested_.exchange(false) || self->page_ || self->printing_)) {
+        self->refresh();
+      }
       ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(15000));
     }
   }
   HomeAssistantCoverConfig config_;
   TaskHandle_t task_ = nullptr;
-  std::atomic<bool> network_{false}, page_{false}, requested_{true};
+  std::atomic<bool> network_{false}, page_{false}, printing_{false}, requested_{true};
   std::mutex mutex_;
   std::shared_ptr<std::vector<uint8_t>> blob_;
   std::string detail_ = "Waiting for Home Assistant";
@@ -713,8 +715,7 @@ void Application::run() {
       merged.setup_ap_ip = current_local_snapshot.setup_ap_ip;
       merged.show_stop_banner =
           merged.non_error_stop && tick_deadline_active(stop_banner_until_tick_, now_tick);
-      // Hide the cloud cover page in every connection mode. The pager's
-      // existing availability logic skips the hidden page and releases its image.
+      // Only expose the cover page when its independent HA source is configured.
       merged.preview_page_available = ha_cover_worker.enabled();
       merged.camera_page_available =
           route_allows_local_jpeg_camera(source_mode_, current_local_snapshot,
@@ -880,9 +881,8 @@ void Application::run() {
                                 portal_access.request_authorized, portal_access.session_active,
                                 portal_access.pin_active, portal_access.pin_code,
                                 portal_access.pin_remaining_s, portal_access.session_remaining_s);
-    const bool ha_new_job = snapshot.print_active && !last_local_print_live_ && !last_cloud_print_live_;
     ha_cover_worker.update(wifi_connected && !camera_page_active && !page_transition_active,
-                           ui_.is_page2_active(), ha_new_job);
+                           ui_.is_page2_active(), snapshot.print_active);
     ha_cover_worker.apply(snapshot);
     ui_.apply_snapshot(snapshot);
     // Audio-notification edge detection. Runs strictly off the merged
