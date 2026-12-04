@@ -370,6 +370,7 @@ void copy_source_metadata(PrinterSnapshot& target, const PrinterSnapshot& local_
   target.local_mqtt_signature_required = local_snapshot.local_mqtt_signature_required;
   target.cloud_configured = cloud_snapshot.configured;
   target.cloud_connected = cloud_snapshot.connected;
+  target.cloud_session_connected = cloud_snapshot.session_connected;
   target.cloud_last_update_ms = cloud_snapshot.last_update_ms;
   target.cloud_model = cloud_snapshot.model;
   target.cloud_capabilities =
