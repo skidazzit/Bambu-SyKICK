@@ -71,6 +71,7 @@ constexpr int kCloudPrintErrorPrintingCancelled = 0x0500400E;
 
 struct TfaCookieContext {
   std::string token;
+  std::string csrf_token;
 };
 
 esp_err_t tfa_event_handler(esp_http_client_event_t* evt) {
@@ -81,15 +82,19 @@ esp_err_t tfa_event_handler(esp_http_client_event_t* evt) {
       evt->header_value != nullptr) {
     if (strcasecmp(evt->header_key, "Set-Cookie") == 0) {
       const std::string cookie(evt->header_value);
-      constexpr char kPrefix[] = "token=";
-      const auto pos = cookie.find(kPrefix);
-      if (pos != std::string::npos) {
-        const auto value_start = pos + sizeof(kPrefix) - 1;
-        const auto value_end = cookie.find(';', value_start);
-        auto* ctx = static_cast<TfaCookieContext*>(evt->user_data);
-        ctx->token = cookie.substr(value_start,
-                                   value_end != std::string::npos ? value_end - value_start
-                                                                  : std::string::npos);
+      auto* ctx = static_cast<TfaCookieContext*>(evt->user_data);
+      // Match the exact cookie name, not a suffix such as csrf_token.
+      const auto equals = cookie.find('=');
+      if (equals != std::string::npos) {
+        const auto end = cookie.find(';', equals + 1);
+        const std::string name = cookie.substr(0, equals);
+        const std::string value = cookie.substr(equals + 1,
+            end == std::string::npos ? std::string::npos : end - equals - 1);
+        if (name == "token") {
+          ctx->token = value;
+        } else if (name == "bbl_csrf_token") {
+          ctx->csrf_token = value;
+        }
       }
     }
   }
@@ -3914,6 +3919,38 @@ bool BambuCloudClient::authenticate_with_tfa_code(const std::string& code) {
   // (not in the JSON body), so we use an event handler to capture it.
   TfaCookieContext cookie_ctx;
 
+  // Obtain the server-issued double-submit CSRF cookie before TOTP login.
+  // Do not reuse it across attempts or log its value.
+  const std::string csrf_url = cloud_site_url(credentials_.region, "/api/csrf");
+  esp_http_client_config_t csrf_config = {};
+  csrf_config.url = csrf_url.c_str();
+  csrf_config.timeout_ms = 10000;
+  csrf_config.crt_bundle_attach = esp_crt_bundle_attach;
+  csrf_config.method = HTTP_METHOD_GET;
+  csrf_config.disable_auto_redirect = true;
+  csrf_config.event_handler = tfa_event_handler;
+  csrf_config.user_data = &cookie_ctx;
+  esp_http_client_handle_t csrf_client = esp_http_client_init(&csrf_config);
+  int csrf_status = 0;
+  esp_err_t csrf_result = ESP_FAIL;
+  if (csrf_client != nullptr) {
+    esp_http_client_set_header(csrf_client, "User-Agent", "Bambu-SyKICK");
+    esp_http_client_set_header(csrf_client, "Accept", "application/json");
+    csrf_result = esp_http_client_perform(csrf_client);
+    csrf_status = esp_http_client_get_status_code(csrf_client);
+    esp_http_client_cleanup(csrf_client);
+  }
+  if (csrf_result != ESP_OK || csrf_status < 200 || csrf_status >= 300 ||
+      cookie_ctx.csrf_token.empty()) {
+    ESP_LOGW(kTag, "Cloud 2FA security cookie unavailable: HTTP %d", csrf_status);
+    apply_cloud_session_state(true, false, true, true,
+                              "Bambu Cloud security token unavailable (HTTP " +
+                                  std::to_string(csrf_status) + "); retry cloud login",
+                              false, true);
+    return false;
+  }
+  cookie_ctx.token.clear();
+  const std::string csrf_cookie = "bbl_csrf_token=" + cookie_ctx.csrf_token;
   const std::string url = cloud_site_url(credentials_.region, kTfaLoginPath);
 
   esp_http_client_config_t config = {};
@@ -3934,7 +3971,9 @@ bool BambuCloudClient::authenticate_with_tfa_code(const std::string& code) {
     return false;
   }
 
-  esp_http_client_set_header(client, "User-Agent", "bambu_network_agent/01.09.05.01");
+  esp_http_client_set_header(client, "User-Agent", "Bambu-SyKICK");
+  esp_http_client_set_header(client, "Cookie", csrf_cookie.c_str());
+  esp_http_client_set_header(client, "x-bbl-csrf-token", cookie_ctx.csrf_token.c_str());
   esp_http_client_set_header(client, "X-BBL-Client-Name", "OrcaSlicer");
   esp_http_client_set_header(client, "X-BBL-Client-Type", "slicer");
   esp_http_client_set_header(client, "X-BBL-Client-Version", "01.09.05.51");
