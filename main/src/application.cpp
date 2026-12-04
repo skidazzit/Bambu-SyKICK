@@ -396,7 +396,6 @@ void Application::run() {
     const bool wifi_connected = wifi_manager_.is_station_connected();
     const std::string wifi_ip = wifi_manager_.station_ip();
     const bool page_transition_active = ui_.is_page_transition_active();
-    const bool preview_page_active = ui_.is_page2_active();
     const bool camera_page_active = ui_.is_camera_page_active();
     source_mode_ = config_store_.load_source_mode();
     const bool source_mode_changed = source_mode_ != last_source_mode_;
@@ -535,7 +534,7 @@ void Application::run() {
     // heavy traffic sources (live MQTT, HTTPS fetches) are gated below.
     const bool cloud_network_ready = wifi_connected && source_mode_ != SourceMode::kLocalOnly;
     const bool hybrid_cloud_idle =
-        source_mode_ == SourceMode::kHybrid && hybrid_local_path_healthy && !preview_page_active;
+        source_mode_ == SourceMode::kHybrid && hybrid_local_path_healthy;
     const bool cloud_live_mqtt_enabled =
         cloud_network_ready &&
         !local_mqtt_handoff_active &&
@@ -571,7 +570,9 @@ void Application::run() {
       merged.setup_ap_ip = current_local_snapshot.setup_ap_ip;
       merged.show_stop_banner =
           merged.non_error_stop && tick_deadline_active(stop_banner_until_tick_, now_tick);
-      merged.preview_page_available = source_mode_ != SourceMode::kLocalOnly;
+      // Hide the cloud cover page in every connection mode. The pager's
+      // existing availability logic skips the hidden page and releases its image.
+      merged.preview_page_available = false;
       merged.camera_page_available =
           route_allows_local_jpeg_camera(source_mode_, current_local_snapshot,
                                          current_cloud_snapshot,
@@ -779,10 +780,8 @@ void Application::run() {
     last_cloud_print_live_ = cloud_print_is_live(cloud_snapshot);
 
     const bool on_battery = power.available && power.battery_present && !power.usb_present;
-    const bool preview_pipeline_enabled =
-        source_mode_ == SourceMode::kCloudOnly || preview_page_active;
-    cloud_client_.set_preview_fetch_enabled(source_mode_ != SourceMode::kLocalOnly &&
-                                            preview_pipeline_enabled);
+    // No dedicated cloud cover page: never poll or download cloud covers.
+    cloud_client_.set_preview_fetch_enabled(false);
     const bool provisioning_active =
         snapshot.setup_ap_active ||
         snapshot.connection == PrinterConnectionState::kWaitingForCredentials;
