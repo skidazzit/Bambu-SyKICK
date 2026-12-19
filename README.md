@@ -2,11 +2,11 @@
 
 Bambu SyKICK is a round ESP32-S3 companion display for Bambu Lab printers. It shows print progress, temperatures, remaining time, AMS information, errors, cover previews and supported camera snapshots.
 
-It works directly with Bambu Cloud, the printer's local connection, or both. Home Assistant is not required.
+It works directly with Bambu Cloud, the printer's local connection, or both. Home Assistant is not required for printer status. It can optionally supply cover art.
 
 <img width="400" height="300" alt="Bambu SyKICK AMOLED display" src="https://github.com/user-attachments/assets/820c2e9b-10a7-4430-949c-e8b0adc1357d" /> <img width="400" height="300" alt="Bambu SyKICK interface" src="https://github.com/user-attachments/assets/5923dc59-0123-4df1-b54d-673c6dbad23b" />
 
-Latest stable version: **v1.7.1** for the 1.75-inch AMOLED. The 2.8C LCD stays on **v1.6.2**.
+Latest stable version: **v1.7.3** for the 1.75-inch AMOLED. The 2.8C LCD stays on **v1.6.2**.
 
 ## Supported hardware
 
@@ -45,8 +45,8 @@ Select your home Wi-Fi there. After Bambu SyKICK connects, continue through Web 
 Web Config offers three connection modes:
 
 - **Hybrid (recommended):** combines cloud and local data and automatically uses the better status path. Local camera snapshots remain available on supported printers.
-- **Cloud only:** uses Bambu Cloud for status and cover previews. Local MQTT and local camera snapshots are disabled.
-- **Local only:** connects directly to the printer without requiring a Bambu Cloud account. Cloud cover previews are unavailable.
+- **Cloud only:** uses Bambu Cloud for status. Local MQTT and local camera snapshots are disabled.
+- **Local only:** connects directly to the printer without requiring a Bambu Cloud account. Optional Home Assistant cover art is available.
 
 For Bambu Cloud, enter your account details and complete an email-code or 2FA step if requested.
 
@@ -77,7 +77,7 @@ The public installer performs the initial USB flash. OTA itself runs through Web
 
 - Print progress, remaining time, layers and temperatures
 - AMS and external-spool information
-- Cloud cover preview and project title
+- Optional Home Assistant cover art and project title
 - Local JPEG camera snapshots on supported printers
 - Pause, resume and stop controls
 - Chamber-light control on supported printers
@@ -97,7 +97,7 @@ Bambu SyKICK contains status paths for:
 
 Local JPEG snapshots are available on `A1`, `A1 Mini`, `A2L`, `P1P` and `P1S`.
 
-`P2S`, the `H2` family, the `X1` family and `X2D` use RTSP video. The ESP32-S3 cannot decode these streams, so their live camera view is not available in Bambu SyKICK. Cloud cover previews can still be shown.
+`P2S`, the `H2` family, the `X1` family and `X2D` use RTSP video. The ESP32-S3 cannot decode these streams, so their live camera view is not available in Bambu SyKICK. Optional Home Assistant cover art can still be shown.
 
 The `H2` family and `X2D` require Developer Mode for local printer status. Availability of individual values can differ between printer models and firmware versions.
 
@@ -107,6 +107,7 @@ Web Config includes:
 
 - Wi-Fi scanning and configuration
 - Cloud and local printer connections
+- Optional Home Assistant cover art settings
 - Connection mode and printer selection
 - Display rotation, colors and time zone
 - Battery, USB and screen power-saving options
@@ -128,6 +129,8 @@ After initial setup, Web Config can be protected with a temporary six-digit PIN.
 
 - [Bambu SyKICK Web Installer](https://skidazzit.github.io/Bambu-SyKICK/flash/)
 - [MakerWorld model](https://makerworld.com/de/models/2517189-printsphere-bambu-status-display-standalone-1-75)
+- [v1.7.3 release notes (1.75 AMOLED)](release/RELEASE_NOTES_v1.7.3.md)
+- [v1.7.2 rollback notes (1.75 AMOLED)](release/RELEASE_NOTES_v1.7.2.md)
 - [v1.7.1 release notes (1.75 AMOLED)](release/RELEASE_NOTES_v1.7.1.md)
 - [v1.7.0 rollback notes (1.75 AMOLED)](release/RELEASE_NOTES_v1.7.0.md)
 - [v1.6.2 release notes](release/RELEASE_NOTES_v1.6.2.md)
@@ -138,4 +141,4 @@ After initial setup, Web Config can be protected with a temporary six-digit PIN.
 
 Bambu SyKICK is a non-commercial derivative of [PrintSphere by Cpt_Kirk](https://github.com/cptkirki/PrintSphere). The fork updates project branding and installer links. Existing internal build keys, setup credentials, and precompiled binary file names remain unchanged until new firmware is built and tested. See [LICENSE](LICENSE) for use and sharing terms.
 
-> **Firmware build status:** The installer currently serves original PrintSphere binaries. Source rebranding, the `Bambu-SyKICK-Setup` hotspot, and the new Wi-Fi password only take effect after a fresh ESP-IDF build. Do not assume the published binaries carry these changes.
+> **Firmware build status:** The stable AMOLED images are built from this repository. The 2.8C LCD keeps its existing firmware.

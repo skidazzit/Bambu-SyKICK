@@ -454,7 +454,7 @@
               </div>
               <div class="fact">
                 <span>Version</span>
-                <strong id="firmware-version">v1.7.2</strong>
+                <strong id="firmware-version">v1.7.3</strong>
               </div>
               <div class="fact">
                 <span>Flash offset</span>
@@ -486,8 +486,8 @@
               alt="Bambu SyKICK circular display device"
             >
             <div class="caption">
-              <strong id="caption-version">Stable v1.7.2</strong>
-              <span id="caption-path">release/initial/printsphere_full.bin</span>
+              <strong id="caption-version">Stable v1.7.3</strong>
+              <span id="caption-path">release/initial/archive/printsphere_full-v1.7.3.bin</span>
             </div>
           </aside>
         </section>
@@ -527,13 +527,22 @@
     <script>
       const firmwares = [
         {
-          label: "Stable v1.7.2 (1.75 AMOLED)",
+          label: "Stable v1.7.3 (1.75 AMOLED)",
+          channel: "Stable",
+          version: "v1.7.3",
+          path: "../release/initial/archive/printsphere_full-v1.7.3.bin",
+          displayPath: "release/initial/archive/printsphere_full-v1.7.3.bin",
+          otaUrl: "https://raw.githubusercontent.com/skidazzit/Bambu-SyKICK/main/release/ota/archive/printsphere_ota-v1.7.3.bin",
+          note: "Latest stable firmware for Waveshare 1.75 AMOLED. Adds optional Home Assistant cover art, improves cloud login and retains local MQTT support. Use OTA to keep your configuration.",
+        },
+        {
+          label: "Stable v1.7.2 (1.75 AMOLED rollback)",
           channel: "Stable",
           version: "v1.7.2",
-          path: "../release/initial/printsphere_full.bin",
-          displayPath: "release/initial/printsphere_full.bin",
-          otaUrl: "https://raw.githubusercontent.com/skidazzit/Bambu-SyKICK/main/release/ota/printsphere_ota.bin",
-          note: "Latest stable v1.7.2 for Waveshare 1.75 AMOLED. Removes the top-center battery icon and percent from all screens. Battery monitoring and the USB charging effect remain available. Use OTA to keep Wi-Fi and printer settings.",
+          path: "../release/initial/archive/printsphere_full-v1.7.2.bin",
+          displayPath: "release/initial/archive/printsphere_full-v1.7.2.bin",
+          otaUrl: "https://raw.githubusercontent.com/skidazzit/Bambu-SyKICK/main/release/ota/archive/printsphere_ota-v1.7.2.bin",
+          note: "Previous stable v1.7.2 firmware. Use this version only to roll back.",
         },
         {
           label: "Stable v1.7.1 (1.75 AMOLED rollback)",
@@ -568,7 +577,7 @@
           version: "Not released",
           available: false,
           displayPath: "No newer beta is published",
-          note: "The tested beta features were promoted to stable v1.7.1 for the 1.75-inch AMOLED. Future test builds will appear here after checks pass.",
+          note: "Future test builds will appear here after checks pass.",
         },
       ];
 
