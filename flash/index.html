@@ -4,20 +4,21 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light">
-    <title>Bambu SyKICK Factory Flash</title>
+    <title>SyKICK Bambu Bot | Firmware Installer</title>
+    <link rel="icon" type="image/webp" href="./sykick-bot-logo.webp">
     <script
       type="module"
       src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"
     ></script>
     <style>
       :root {
-        --ink: #172021;
-        --muted: #5f6d6f;
-        --line: #cbd8d2;
-        --paper: #f6f2e8;
+        --ink: #12213c;
+        --muted: #526376;
+        --line: #cbd8e7;
+        --paper: #f1f6fc;
         --surface: #ffffff;
-        --accent: #167c80;
-        --accent-dark: #0e5f62;
+        --accent: #075bc8;
+        --accent-dark: #06458f;
         --warn: #8d4b18;
         --ok: #2f6f46;
       }
@@ -31,8 +32,8 @@
         min-height: 100vh;
         color: var(--ink);
         background:
-          linear-gradient(180deg, rgba(246, 242, 232, 0.94), rgba(232, 240, 235, 0.96)),
-          #f6f2e8;
+          linear-gradient(180deg, #f5f9ff, #eaf2fc),
+          var(--paper);
         font-family:
           Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
           sans-serif;
@@ -63,16 +64,16 @@
         min-width: 0;
       }
 
-      .mark {
-        display: grid;
-        width: 42px;
-        height: 42px;
-        place-items: center;
-        border: 1px solid rgba(22, 124, 128, 0.34);
-        border-radius: 50%;
-        background: #e0f0ec;
-        color: var(--accent-dark);
-        font-weight: 800;
+      .brand-logo {
+        display: block;
+        width: 88px;
+        height: 88px;
+        flex: 0 0 88px;
+        object-fit: contain;
+        border: 1px solid rgba(7, 91, 200, 0.14);
+        border-radius: 16px;
+        background: #ffffff;
+        box-shadow: 0 4px 14px rgba(13, 57, 110, 0.07);
       }
 
       .brand-text {
@@ -81,9 +82,9 @@
 
       .brand-name {
         margin: 0;
-        font-size: 1rem;
+        font-size: 1.24rem;
         line-height: 1.2;
-        font-weight: 760;
+        font-weight: 780;
       }
 
       .brand-subtitle {
@@ -160,7 +161,7 @@
 
       select:focus {
         border-color: var(--accent);
-        outline: 3px solid rgba(22, 124, 128, 0.16);
+        outline: 3px solid rgba(7, 91, 200, 0.18);
       }
 
       input[type="text"] {
@@ -176,7 +177,7 @@
 
       input[type="text"]:focus {
         border-color: var(--accent);
-        outline: 3px solid rgba(22, 124, 128, 0.16);
+        outline: 3px solid rgba(7, 91, 200, 0.18);
       }
 
       .release-info {
@@ -396,6 +397,12 @@
           flex-direction: column;
         }
 
+        .brand-logo {
+          width: 76px;
+          height: 76px;
+          flex-basis: 76px;
+        }
+
         .tool {
           padding: 20px;
         }
@@ -423,11 +430,11 @@
   <body>
     <div class="page">
       <header class="topbar">
-        <div class="brand" aria-label="Bambu SyKICK">
-          <div class="mark" aria-hidden="true">BS</div>
+        <div class="brand" aria-label="SyKICK Bambu Bot">
+          <img class="brand-logo" src="./sykick-bot-logo.webp" width="88" height="88" alt="SyKICK Bot mascot logo">
           <div class="brand-text">
-            <p class="brand-name">Bambu SyKICK</p>
-            <p class="brand-subtitle">USB setup for new devices</p>
+            <p class="brand-name">SyKICK Bambu Bot</p>
+            <p class="brand-subtitle">Firmware installer · USB &amp; OTA</p>
           </div>
         </div>
         <a class="repo-link" href="https://github.com/skidazzit/Bambu-SyKICK">GitHub repository</a>
