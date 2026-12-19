@@ -1,4 +1,4 @@
-name: Bambu SyKICK stable v1.7.2 firmware
+name: Bambu SyKICK stable v1.7.3 firmware
 
 on:
   workflow_dispatch:
@@ -13,6 +13,7 @@ concurrency:
 
 permissions:
   contents: write
+  pages: write
 
 jobs:
   build-amoled-stable:
@@ -20,6 +21,15 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+      - name: Check release target
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "${GITHUB_REF}" = "refs/heads/main"
+          if gh release view v1.7.3 >/dev/null 2>&1; then
+            echo "v1.7.3 already published; refusing to replace an existing release."
+            exit 1
+          fi
       - name: Install ESP-IDF 6.0.2
         uses: espressif/install-esp-idf-action@v1
         with:
@@ -31,38 +41,60 @@ jobs:
           python3 tools/package_initial_flash.py \
             --build-dir build \
             --release-root release \
-            --version v1.7.2
+            --version v1.7.3
       - name: Verify stable image version and checksums
         run: |
           test -s release/initial/printsphere_full.bin
           test -s release/ota/printsphere_ota.bin
-          test -s release/initial/archive/printsphere_full-v1.7.2.bin
-          test -s release/ota/archive/printsphere_ota-v1.7.2.bin
+          test -s release/initial/archive/printsphere_full-v1.7.3.bin
+          test -s release/ota/archive/printsphere_ota-v1.7.3.bin
           python3 -m esptool image-info release/ota/printsphere_ota.bin | tee image-info.txt
-          grep -F "v1.7.2" image-info.txt
+          grep -F "v1.7.3" image-info.txt
           python3 -c 'from pathlib import Path; assert Path("release/initial/printsphere_full.bin").read_bytes()[0] == 0xE9, "Invalid bootloader header"'
           sha256sum release/initial/printsphere_full.bin release/ota/printsphere_ota.bin > SHA256SUMS
       - name: Upload verified stable firmware
         uses: actions/upload-artifact@v4
         with:
-          name: Bambu-SyKICK-stable-v1.7.2-AMOLED
+          name: Bambu-SyKICK-stable-v1.7.3-AMOLED
           path: |
             release/initial/printsphere_full.bin
             release/ota/printsphere_ota.bin
             SHA256SUMS
           if-no-files-found: error
           retention-days: 90
+      - name: Promote web installer after verification
+        run: |
+          cp release/staging/v1.7.3/index.html flash/index.html
+          cp release/staging/v1.7.3/README.md README.md
       - name: Publish stable binaries to the web installer
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add release/initial/printsphere_full.bin \
                   release/ota/printsphere_ota.bin \
-                  release/initial/archive/printsphere_full-v1.7.2.bin \
-                  release/ota/archive/printsphere_ota-v1.7.2.bin
+                  release/initial/archive/printsphere_full-v1.7.3.bin \
+                  release/ota/archive/printsphere_ota-v1.7.3.bin \
+                  flash/index.html README.md
           if git diff --cached --quiet; then
             echo "Stable firmware files are already published."
           else
-            git commit -m "release: publish stable v1.7.2 AMOLED firmware [skip ci]"
+            git commit -m "release: publish stable v1.7.3 AMOLED firmware"
             git push origin HEAD:main
           fi
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum release/initial/archive/printsphere_full-v1.7.3.bin release/ota/archive/printsphere_ota-v1.7.3.bin | sed 's|release/initial/archive/||; s|release/ota/archive/||' > SHA256SUMS
+          gh release create v1.7.3 --target "$(git rev-parse HEAD)" \
+            --title "Bambu SyKICK v1.7.3 — AMOLED" \
+            --notes-file release/RELEASE_NOTES_v1.7.3.md \
+            release/initial/archive/printsphere_full-v1.7.3.bin \
+            release/ota/archive/printsphere_ota-v1.7.3.bin \
+            SHA256SUMS LICENSE
+      - name: Request Pages rebuild
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/pages/builds" || echo "::warning::Pages rebuild request failed; check the live installer before flashing."
